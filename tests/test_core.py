@@ -66,6 +66,20 @@ def test_the_gradient_is_what_a_fluxgate_gradiometer_reads():
     assert abs(total["results"][0]["assessment"]["peak"] - 35.52) < 0.01
 
 
+def test_the_metadata_reads_the_way_qgis_and_the_plugin_repository_read_it():
+    """Both use Python's configparser with its default interpolation, where a bare per cent sign is an error: the
+    first 0.1.7 package was refused on upload for that."""
+    import configparser
+    path = HOME / "detectability_qgis" / "metadata.txt"
+    parser = configparser.ConfigParser()
+    parser.read_string(path.read_text(encoding="utf-8"))
+    fields = dict(parser.items("general"))
+    for key in ("name", "description", "about", "version", "qgisminimumversion", "author", "email", "tracker",
+                "repository", "homepage", "changelog"):
+        assert fields.get(key), key
+    assert fields["changelog"].startswith(fields["version"] + " ")          # the newest entry is this version
+
+
 def test_every_shape_and_method_offered_runs():
     for shape, _ in core.SHAPES:
         target = {"shape": shape, "depth_top": 3.0, "material": "air", "host": "limestone"}
