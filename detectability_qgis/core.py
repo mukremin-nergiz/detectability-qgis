@@ -26,6 +26,10 @@ MAGNETIC_TIME_NT = (("Included in site noise", 0.0), ("Base readings", 0.4), ("N
 DEFAULT_GRAVITY_FIELD_UGAL = detect.DEFAULT_FIELD_NOISE_UGAL
 DEFAULT_MAGNETIC_SITE_NT = detect.DEFAULT_FIELD_NOISE_NT
 
+#: The library ends its note on the gradiometer with a setting of its own that the plugin does not offer.
+_LIBRARY_SETTING = 'for sensors that read the total field, set gradiometer_component to "total".'
+_PLUGIN_NOTE = "the plugin has no setting for sensors that read the total field."
+
 
 def with_line_spacing(survey: dict, spacing_m) -> dict:
     """The survey with the spacing of its parallel lines, when one is given. Zero or nothing leaves it as it is: the
@@ -104,7 +108,8 @@ def rows(report: dict) -> list:
         out.append({"method": names.get(r["method"], r["method"]), "available": True, "verdict": a["verdict"],
                     "snr": _figure(a["snr"]), "peak": f"{_figure(a['peak'])} {a['units']}",
                     "noise": f"{_figure(a['noise'])} {a['units']}", "spacing": f"{_figure(a['station_spacing'])} m",
-                    "profile": f"{_figure(a['profile_length'])} m", "assumptions": list(a["assumptions"]),
+                    "profile": f"{_figure(a['profile_length'])} m",
+                    "assumptions": [line.replace(_LIBRARY_SETTING, _PLUGIN_NOTE) for line in a["assumptions"]],
                     "parts": r.get("field_noise_parts"), "lines": _between_lines(a)})
     return out
 

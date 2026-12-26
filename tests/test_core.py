@@ -49,6 +49,23 @@ def test_the_noise_choices_are_the_website_s():
     assert [v for _, v in core.MAGNETIC_TIME_NT] == [0.0, site["loop"], site["none"]]
 
 
+def test_the_gradient_is_what_a_fluxgate_gradiometer_reads():
+    """The website's own test question: a tunnel in basalt, whose answer there is -40.0 nT (library 0.10.0). Until
+    0.1.6 the plugin gave 35.5 nT, from the total field."""
+    tunnel = {"shape": "horizontal_cylinder", "depth_top": 3.5, "size": 3.0, "material": "air", "host": "basalt"}
+    where = {"latitude": 40.0, "longitude": 32.9, "date": "2026-07-01"}
+    report = core.evaluate(tunnel, where, ["gradient"])
+    assert abs(report["results"][0]["assessment"]["peak"] - 39.98) < 0.01
+    row = core.rows(report)[0]
+    assert row["peak"] == "40 nT" and row["verdict"] == "clearly detectable"
+    reading = [line for line in row["assumptions"] if line.startswith("Reading: lower sensor")]
+    assert len(reading) == 1 and "reads the vertical component of the field" in reading[0]
+    # the library names a setting the plugin does not have; the plugin says so instead
+    assert core._PLUGIN_NOTE in reading[0] and not any("gradiometer_component" in line for line in row["assumptions"])
+    total = core.evaluate(tunnel, {**where, "gradiometer_component": "total"}, ["gradient"])
+    assert abs(total["results"][0]["assessment"]["peak"] - 35.52) < 0.01
+
+
 def test_every_shape_and_method_offered_runs():
     for shape, _ in core.SHAPES:
         target = {"shape": shape, "depth_top": 3.0, "material": "air", "host": "limestone"}

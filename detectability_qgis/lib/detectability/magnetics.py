@@ -1,4 +1,4 @@
-"""Total-field magnetic anomaly of simple near-surface targets.
+"""Magnetic anomaly of simple near-surface targets: the total-field anomaly or its vertical component.
 
 Conventions
 -----------
@@ -11,7 +11,13 @@ Conventions
 - Profiles run along ``azimuth`` (degrees east of north) through the target; ``x`` is the distance along the profile.
   The sensor is ``height`` metres above the ground.
 - Results are the total-field anomaly in nT: the projection of the anomalous field on the main-field direction, valid when
-  the anomaly is much smaller than the main field.
+  the anomaly is much smaller than the main field. This is what a scalar magnetometer reads (proton, Overhauser,
+  caesium).
+- With ``component="vertical"`` the result is instead the vertical component of the anomalous field in nT, positive
+  downwards. This is what a single-axis fluxgate held upright reads, and so what a fluxgate gradiometer takes the
+  difference of (Bartington Grad-01-1000L data sheet DS0060: "a vertical component magnetic gradiometer"). It is an
+  exact projection, with no condition on the size of the anomaly. The two readings are the same where the main field is
+  vertical and differ elsewhere: the magnetisation is unchanged, only the direction the field is read along.
 - 2D targets (horizontal cylinder, dyke, contact) strike perpendicular to the profile and extend to infinity along strike.
 
 References
@@ -54,6 +60,19 @@ def unit_vector(inclination: float, declination: float) -> np.ndarray:
     return np.array([np.cos(i) * np.cos(d), np.cos(i) * np.sin(d), np.sin(i)])
 
 
+COMPONENTS = ("total", "vertical")
+
+
+def projection(ambient: Ambient, component: str = "total") -> np.ndarray:
+    """Unit vector (north, east, down) the anomalous field is read along: the main-field direction for the total-field
+    anomaly (``"total"``), straight down for the vertical component (``"vertical"``)."""
+    if component == "total":
+        return unit_vector(ambient.inclination, ambient.declination)
+    if component == "vertical":
+        return np.array([0.0, 0.0, 1.0])
+    raise ValueError(f"component must be one of {COMPONENTS}; got {component!r}")
+
+
 def magnetisation(susceptibility: float, ambient: Ambient, remanence: tuple[float, float, float] | None = None) -> np.ndarray:
     """Magnetisation vector (north, east, down) in A/m: induced plus optional remanent."""
     induced = susceptibility * ambient.total / T_TO_NT / MU0 * unit_vector(ambient.inclination, ambient.declination)
@@ -72,12 +91,14 @@ def _profile_points(x, azimuth: float, height: float, offset: float = 0.0):
 
 
 def sphere(x, depth: float, radius: float, susceptibility: float, ambient: Ambient, azimuth: float = 0.0,
-           height: float = 0.0, remanence=None, offset: float = 0.0):
+           height: float = 0.0, remanence=None, offset: float = 0.0, component: str = "total"):
     """Buried sphere (dipole): cavity, ore body, buried object. ``depth`` is to the centre.
 
     ``offset`` moves the profile sideways, for a survey line that does not pass over the body: the distance in metres
     from the body to the line, measured to the right of the profile direction (as in ``pole_pair``). The same holds
-    for ``prism`` and ``vertical_cylinder``.
+    for ``prism`` and ``vertical_cylinder``. ``component`` chooses the reading, in this and in every other model of
+    this module: ``"total"`` for the total-field anomaly, ``"vertical"`` for the vertical component (see the module
+    notes).
     """
     if depth <= radius:
         raise ValueError("depth to the centre must exceed the radius (the sphere must be buried)")
@@ -86,7 +107,7 @@ def sphere(x, depth: float, radius: float, susceptibility: float, ambient: Ambie
     dist = np.linalg.norm(r, axis=-1, keepdims=True)
     rhat = r / dist
     b = MU0 / (4 * np.pi) * (3.0 * (rhat @ m)[..., None] * rhat - m) / dist**3
-    return b @ unit_vector(ambient.inclination, ambient.declination) * T_TO_NT
+    return b @ projection(ambient, component) * T_TO_NT
 
 
 def _in_plane(vec: np.ndarray, azimuth: float) -> np.ndarray:
@@ -96,7 +117,7 @@ def _in_plane(vec: np.ndarray, azimuth: float) -> np.ndarray:
 
 
 def horizontal_cylinder(x, depth: float, radius: float, susceptibility: float, ambient: Ambient, azimuth: float = 0.0,
-                        height: float = 0.0, remanence=None):
+                        height: float = 0.0, remanence=None, component: str = "total"):
     """Infinite horizontal cylinder (tunnel, pipe, gallery) striking perpendicular to the profile; ``depth`` is to the
     axis. A 2D line dipole: B = mu0 / (2 pi r^2) * (2 (m.r) r - m)."""
     if depth <= radius:
@@ -107,11 +128,11 @@ def horizontal_cylinder(x, depth: float, radius: float, susceptibility: float, a
     dist2 = np.sum(r**2, axis=-1, keepdims=True)
     rhat = r / np.sqrt(dist2)
     b = MU0 / (2 * np.pi) * (2.0 * (rhat @ m)[..., None] * rhat - m) / dist2
-    return b @ _in_plane(unit_vector(ambient.inclination, ambient.declination), azimuth) * T_TO_NT
+    return b @ _in_plane(projection(ambient, component), azimuth) * T_TO_NT
 
 
 def polygon(x, vertices, susceptibility: float, ambient: Ambient, azimuth: float = 0.0, height: float = 0.0,
-            remanence=None):
+            remanence=None, component: str = "total"):
     """2D body of polygonal cross-section (any shape), striking perpendicular to the profile.
 
     ``vertices`` are (distance along profile, depth) pairs in either order. The uniformly magnetised body is replaced by
@@ -127,7 +148,7 @@ def polygon(x, vertices, susceptibility: float, ambient: Ambient, azimuth: float
     if area2 < 0:                              # make the order counter-clockwise in the (x, depth) plane
         v = v[::-1]
     m = _in_plane(magnetisation(susceptibility, ambient, remanence), azimuth)
-    f = _in_plane(unit_vector(ambient.inclination, ambient.declination), azimuth)
+    f = _in_plane(projection(ambient, component), azimuth)
     obs = np.stack([np.asarray(x, float), np.full(np.shape(x), -height, float)], axis=-1)
     b = np.zeros(obs.shape)
     for p1, p2 in zip(v, np.roll(v, -1, axis=0)):
@@ -149,7 +170,7 @@ def polygon(x, vertices, susceptibility: float, ambient: Ambient, azimuth: float
 
 
 def dyke(x, top: float, bottom: float, width: float, susceptibility: float, ambient: Ambient, azimuth: float = 0.0,
-         dip: float = 90.0, centre: float = 0.0, height: float = 0.0, remanence=None):
+         dip: float = 90.0, centre: float = 0.0, height: float = 0.0, remanence=None, component: str = "total"):
     """2D dyke (or buried wall, filled trench, vein) of horizontal ``width``, from ``top`` to ``bottom`` depth.
     ``dip`` in degrees from horizontal, towards +x for dips below 90."""
     if not (0 <= top < bottom and width > 0 and 0 < dip <= 180):
@@ -157,7 +178,7 @@ def dyke(x, top: float, bottom: float, width: float, susceptibility: float, ambi
     shift = (bottom - top) / np.tan(np.radians(dip)) if dip != 90 else 0.0
     w = width / 2.0
     verts = [(centre - w, top), (centre + w, top), (centre + w + shift, bottom), (centre - w + shift, bottom)]
-    return polygon(x, verts, susceptibility, ambient, azimuth, height, remanence)
+    return polygon(x, verts, susceptibility, ambient, azimuth, height, remanence, component)
 
 
 def _to_profile_frame(vec: np.ndarray, azimuth: float) -> np.ndarray:
@@ -168,7 +189,7 @@ def _to_profile_frame(vec: np.ndarray, azimuth: float) -> np.ndarray:
 
 def prism(x, along1: float, along2: float, across1: float, across2: float, top: float, bottom: float,
           susceptibility: float, ambient: Ambient, azimuth: float = 0.0, height: float = 0.0, remanence=None,
-          offset: float = 0.0):
+          offset: float = 0.0, component: str = "total"):
     """Right rectangular prism (room, foundation, buried block, tank) with sides parallel and perpendicular to the
     profile: [along1, along2] along it, [across1, across2] across it, from ``top`` to ``bottom`` depth.
 
@@ -180,14 +201,15 @@ def prism(x, along1: float, along2: float, across1: float, across2: float, top: 
     if top + height <= 0:
         raise ValueError("the body must lie below the sensor (raise the sensor or bury the body)")
     m = _to_profile_frame(magnetisation(susceptibility, ambient, remanence), azimuth)
-    f = _to_profile_frame(unit_vector(ambient.inclination, ambient.declination), azimuth)
+    f = _to_profile_frame(projection(ambient, component), azimuth)
     x = np.asarray(x, float)
     t = prism_tensor(x, np.full_like(x, offset), along1, along2, across1, across2, top + height, bottom + height)
     return MU0 / (4 * np.pi) * np.einsum("i,...ij,j->...", f, t, m) * T_TO_NT
 
 
 def vertical_cylinder(x, top: float, bottom: float, radius: float, susceptibility: float, ambient: Ambient,
-                      azimuth: float = 0.0, height: float = 0.0, remanence=None, offset: float = 0.0):
+                      azimuth: float = 0.0, height: float = 0.0, remanence=None, offset: float = 0.0,
+                      component: str = "total"):
     """Vertical cylinder (shaft, well, sinkhole pipe) from ``top`` to ``bottom`` depth, axis on the profile at x = 0
     (or ``offset`` metres to the left of it).
 
@@ -199,14 +221,14 @@ def vertical_cylinder(x, top: float, bottom: float, radius: float, susceptibilit
     if top + height <= 0:
         raise ValueError("the body must lie below the sensor (raise the sensor or bury the body)")
     m = _to_profile_frame(magnetisation(susceptibility, ambient, remanence), azimuth)
-    f = _to_profile_frame(unit_vector(ambient.inclination, ambient.declination), azimuth)
+    f = _to_profile_frame(projection(ambient, component), azimuth)
     x = np.asarray(x, float)
     t = vertical_cylinder_tensor(x, np.full_like(x, offset), radius, top + height, bottom + height)
     return MU0 / (4 * np.pi) * np.einsum("i,...ij,j->...", f, t, m) * T_TO_NT
 
 
 def pole_pair(x, strength: float, top: float, separation: float, ambient: Ambient, azimuth: float = 0.0,
-              height: float = 0.0, offset: float = 0.0):
+              height: float = 0.0, offset: float = 0.0, component: str = "total"):
     """Vertical steel casing as a pair of magnetic poles: one at ``top`` metres below ground, the other
     ``separation`` metres beneath it. ``strength`` is the pole strength in A m.
 
@@ -218,10 +240,10 @@ def pole_pair(x, strength: float, top: float, separation: float, ambient: Ambien
 
     A positive ``strength`` is a casing magnetised downwards, the direction the Earth's field gives it in the
     northern hemisphere, with a positive anomaly above it. The total-field anomaly ignores the main field's intensity,
-    so ``ambient`` supplies only the direction of projection. ``offset`` moves the profile sideways: it is the
-    distance in metres from the casing to the profile line, measured to the right of the profile direction, for a
-    survey line that does not pass over the well. Several pole pairs (a second string of casing) are added by calling
-    this once for each.
+    so ``ambient`` supplies only the direction of projection (and nothing at all for ``component="vertical"``).
+    ``offset`` moves the profile sideways: it is the distance in metres from the casing to the profile line, measured
+    to the right of the profile direction, for a survey line that does not pass over the well. Several pole pairs (a
+    second string of casing) are added by calling this once for each.
     """
     if separation <= 0:
         raise ValueError("separation between the poles must be positive")
@@ -231,7 +253,7 @@ def pole_pair(x, strength: float, top: float, separation: float, ambient: Ambien
     a = np.radians(azimuth)
     north = x * np.cos(a) - offset * np.sin(a)
     east = x * np.sin(a) + offset * np.cos(a)
-    f = unit_vector(ambient.inclination, ambient.declination)
+    f = projection(ambient, component)
 
     def pole(p: float, depth: float):
         down = -(height + depth)                      # from the pole up to the sensor, in a frame with z down
@@ -243,10 +265,10 @@ def pole_pair(x, strength: float, top: float, separation: float, ambient: Ambien
 
 
 def contact(x, top: float, bottom: float, susceptibility: float, ambient: Ambient, azimuth: float = 0.0,
-            edge: float = 0.0, height: float = 0.0, remanence=None, far: float = 1e9):
+            edge: float = 0.0, height: float = 0.0, remanence=None, far: float = 1e9, component: str = "total"):
     """2D vertical contact: a slab from ``top`` to ``bottom`` depth for x > ``edge`` (fault, edge of a fill or of a
     magnetic unit). The slab is closed ``far`` metres away, where its effect is negligible."""
     if not 0 <= top < bottom:
         raise ValueError("need 0 <= top < bottom")
     verts = [(edge, top), (edge + far, top), (edge + far, bottom), (edge, bottom)]
-    return polygon(x, verts, susceptibility, ambient, azimuth, height, remanence)
+    return polygon(x, verts, susceptibility, ambient, azimuth, height, remanence, component)

@@ -25,6 +25,9 @@ class Instrument:
     reference: str       # instrument the figure is taken from
     source: str          # data sheet or publication
     baseline: float | None = None   # m, vertical distance between the two sensors (gradiometers)
+    # What a gradiometer's two sensors read: "vertical", the vertical component of the field (fluxgates, which are
+    # vector sensors mounted upright), or "total", its intensity (scalar sensors: Overhauser, caesium).
+    component: str = "total"
 
 
 INSTRUMENTS: dict[str, Instrument] = {
@@ -48,16 +51,21 @@ INSTRUMENTS: dict[str, Instrument] = {
         "https://www.geomatrix.co.uk/land-products/magnetic/g-858/"),
     # Vertical gradiometers: two sensors one above the other; the reading is the lower minus the upper sensor, in nT
     # over the baseline (as Bartington and Foerster report it; nT/m only for a 1 m baseline).
+    # The three fluxgate instruments difference the vertical component: Bartington's data sheet calls the Grad-01-1000L
+    # "a vertical component magnetic gradiometer"; Foerster calls the FEREX "a vertical gradient fluxgate magnetometer"
+    # (FEREX 4.034 flyer, English edition); the FGM650 is two fluxgates aligned vertically at the ends of its tube. The
+    # GSM-19G differences two Overhauser sensors, which read the total field (checked 26 Dec 2026).
     "Bartington Grad601": Instrument(
         "gradient", 0.1, "noise 100 pT peak-to-peak maximum, taken as one standard deviation to be conservative",
         "Bartington Grad-01-1000L sensor (Grad601)", "https://www.bartingtondownloads.com/wp-content/uploads/DS0060.pdf",
-        baseline=1.0),
+        baseline=1.0, component="vertical"),
     "Sensys FGM650": Instrument(
         "gradient", 0.04, "noise < 40 pT rms/√Hz at 1 Hz", "Sensys FGM650 fluxgate gradiometer",
-        "https://sensysmagnetometer.com/de/produkte/fgm650-gradiometer/", baseline=0.65),
+        "https://sensysmagnetometer.com/de/produkte/fgm650-gradiometer/", baseline=0.65, component="vertical"),
     "Foerster FEREX 4.034": Instrument(
         "gradient", 0.04, "noise < 40 pT/√Hz at 1 Hz (MG-10 probe)", "Foerster FEREX 4.034 with MG-10-550 probe",
-        "https://www.foerstergroup.com/FOERSTER/downloads/product/ferex/FOERSTER_FLY_FEREX4.034_DE.pdf", baseline=0.55),
+        "https://www.foerstergroup.com/FOERSTER/downloads/product/ferex/FOERSTER_FLY_FEREX4.034_DE.pdf", baseline=0.55,
+        component="vertical"),
     "GEM GSM-19G": Instrument(
         "gradient", 0.031, "0.022 nT at 1 Hz per sensor; two sensors in difference give 0.022 × √2",
         "GEM Systems GSM-19G Overhauser gradiometer (one staff section, 0.56 m, per the manual)",

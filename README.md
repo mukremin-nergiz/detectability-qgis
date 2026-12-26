@@ -27,8 +27,10 @@ What changed in each version: [updates](https://detectability.mukreminnergiz.com
 - **Processing.** The same as an algorithm, *Detectability and stations along survey lines*, for a whole layer of
   lines, batch runs and the model designer.
 
-Methods: gravity, magnetics, magnetic vertical gradient, ground-penetrating radar. Electrical resistivity, which the
-website offers, is not in the plugin: it needs a finite-element package that QGIS does not ship.
+Methods: gravity, magnetics, magnetic vertical gradient, ground-penetrating radar. The gradient is that of a fluxgate
+gradiometer (Bartington Grad601, two sensors 1 m apart, each reading the vertical component of the field); the plugin
+has no setting for another gradiometer. Electrical resistivity, which the website offers, is not in the plugin: it
+needs a finite-element package that QGIS does not ship.
 
 ## Install
 
@@ -95,8 +97,7 @@ The plugin makes no network connection and collects nothing. Everything is compu
 `detectability_qgis/lib/` is a copy of the [Detectability library](https://github.com/mukremin-nergiz/detectability)
 at the version named in `detectability_qgis/lib/VERSION`. It is the library's own code with two things left out,
 because the plugin does not use them (the validation module with its reference files, and the resistivity module,
-replaced by a stub that reports the method as not available), and one line changed so that the copy finds its
-coefficient file under its new package name.
+replaced by a stub that reports the method as not available). Nothing else is changed.
 
 ## Tests
 

@@ -126,6 +126,9 @@ class Survey:
     gradient_instrument_noise: float | None = None                         # nT, overrides the gradiometer preset
     gradiometer_height: float = 0.2       # m, lower sensor above ground (Bartington: about 20 cm in normal use)
     gradiometer_baseline: float | None = None   # m between the sensors; default: the gradiometer preset's
+    # What the two sensors read: "vertical" (the vertical component: fluxgates) or "total" (the total field: scalar
+    # sensors). Default: the gradiometer preset's; "total" for a gradiometer that is not a preset.
+    gradiometer_component: str | None = None
     profile_azimuth: float = 0.0          # degrees east of north; 2D targets strike at right angles to it
     # m between parallel survey lines (they run along profile_azimuth). Given, a compact target is assessed where the
     # survey reads least between two lines instead of on a line through it. Gravity, magnetic and gradient only.
@@ -153,6 +156,9 @@ class Survey:
         for name in ("sensor_height", "gradiometer_height"):
             if getattr(self, name) < 0:
                 raise ValueError(f"{name} is the height above ground and must be zero or positive")
+        if self.gradiometer_component is not None and self.gradiometer_component not in magnetics.COMPONENTS:
+            raise ValueError(f"gradiometer_component must be one of {magnetics.COMPONENTS}; "
+                             f"got {self.gradiometer_component!r}")
         if self.line_spacing is not None and self.line_spacing <= 0:
             raise ValueError("line_spacing is the distance between survey lines and must be positive")
         if self.latitude is not None and not -90 <= self.latitude <= 90:
@@ -221,7 +227,11 @@ class Report:
                 lines.append(f"- gpr ({d['frequency_mhz']:g} MHz): echo {margin:+.1f} dB against the detection limit, "
                              f"S/N {a.snr:.3g}: {a.verdict}")
             else:
-                lines.append(f"- {r.method}: peak {a.peak:.3g} {a.units}, noise {a.noise:.3g} {a.units}, "
+                label = r.method
+                if r.method == "gradient" and r.details:
+                    reads = "vertical component" if r.details["component"] == "vertical" else "total field"
+                    label = f"gradient ({reads}, {r.details['baseline']:g} m baseline)"
+                lines.append(f"- {label}: peak {a.peak:.3g} {a.units}, noise {a.noise:.3g} {a.units}, "
                              f"S/N {a.snr:.3g}: {a.verdict}")
             if a.line_spacing is not None:
                 lines.append(f"  worst case between lines {a.line_spacing:g} m apart: {100 * a.peak / a.peak_best_line:.0f} % "
@@ -411,9 +421,10 @@ def _magnetisation_note(t: Target) -> str:
     return "induced magnetisation only (no remanence given)"
 
 
-def _magnetic(t: Target, x, chi, amb, s: Survey, offset: float = 0.0):
+def _magnetic(t: Target, x, chi, amb, s: Survey, offset: float = 0.0, component: str = "total"):
     r = (t.size or 0) / 2
-    kw = dict(azimuth=s.profile_azimuth, height=s.sensor_height, remanence=_remanence(t, chi, amb))
+    kw = dict(azimuth=s.profile_azimuth, height=s.sensor_height, remanence=_remanence(t, chi, amb),
+              component=component)
     if t.shape == "sphere":
         return magnetics.sphere(x, t.depth_top + r, r, chi, amb, offset=offset, **kw)
     if t.shape == "horizontal_cylinder":
@@ -440,10 +451,11 @@ def _main_field(s: Survey):
                                            "inclination": round(f.inclination, 3), "declination": round(f.declination, 3)}
 
 
-def _gradient(t: Target, x, chi, amb, s: Survey, baseline: float, offset: float = 0.0):
-    """Gradiometer reading: total-field anomaly at the lower sensor minus that at the upper sensor, in nT."""
+def _gradient(t: Target, x, chi, amb, s: Survey, baseline: float, offset: float = 0.0, component: str = "total"):
+    """Gradiometer reading: the anomaly at the lower sensor minus that at the upper sensor, in nT. ``component`` is
+    what each sensor reads: the total-field anomaly (``"total"``) or the vertical component (``"vertical"``)."""
     low, high = replace(s, sensor_height=s.gradiometer_height), replace(s, sensor_height=s.gradiometer_height + baseline)
-    return _magnetic(t, x, chi, amb, low, offset) - _magnetic(t, x, chi, amb, high, offset)
+    return _magnetic(t, x, chi, amb, low, offset, component) - _magnetic(t, x, chi, amb, high, offset, component)
 
 
 LINE_METHODS = ("gravity", "magnetic", "gradient")     # methods a line spacing is applied to
@@ -725,10 +737,14 @@ def evaluate(target, survey=None, methods=DEFAULT_METHODS) -> Report:
                     continue
                 if baseline <= 0 or s.gradiometer_height < 0:
                     raise ValueError("gradiometer_baseline must be positive and gradiometer_height zero or positive")
+                is_preset = preset is not None and preset.method == "gradient"
+                component = s.gradiometer_component or (preset.component if is_preset else "total")
                 noise = detect.effective_noise(inst, s.gradient_field_noise)
-                model = lambda xs, offset, b=baseline: _gradient(t, xs, contrast, amb, s, b, offset)   # noqa: E731
+                model = lambda xs, offset, b=baseline, c=component: _gradient(     # noqa: E731
+                    t, xs, contrast, amb, s, b, offset, c)
                 res = MethodResult(method, True, contrast=contrast, contrast_units=units, instrument=s.gradiometer,
-                                   instrument_noise=inst, field_noise=s.gradient_field_noise, main_field=info)
+                                   instrument_noise=inst, field_noise=s.gradient_field_noise, main_field=info,
+                                   details={"component": component, "baseline": baseline})
         if noise <= 0:      # signal over nothing is not a signal-to-noise ratio
             raise ValueError(f"the effective {method} noise is zero: give an instrument or field noise above zero")
         between = s.line_spacing is not None and t.shape not in TWO_D
@@ -770,9 +786,19 @@ def evaluate(target, survey=None, methods=DEFAULT_METHODS) -> Report:
                                  f"{_magnetisation_note(t)}, no demagnetisation.")
         if method == "gradient":
             top = s.gradiometer_height + baseline
+            if component == "vertical":
+                reads = ("Each sensor reads the vertical component of the field, as a fluxgate does"
+                         + ("" if s.gradiometer_component else f" ({res.instrument} is a fluxgate gradiometer)")
+                         + "; for sensors that read the total field, set gradiometer_component to \"total\".")
+            else:
+                reads = ("Each sensor reads the total field, as a scalar sensor does (Overhauser, caesium)"
+                         + ("" if s.gradiometer_component or is_preset else
+                            f"; {res.instrument} is not a preset, so this is assumed")
+                         + "; for a fluxgate gradiometer, set gradiometer_component to \"vertical\".")
             a.assumptions.append(f"Reading: lower sensor ({s.gradiometer_height:g} m above ground) minus upper sensor "
                                  f"({top:g} m), in nT over the {baseline:g} m baseline; diurnal variation and the regional "
-                                 f"field cancel. Profile azimuth {s.profile_azimuth:g}°; {_magnetisation_note(t)}.")
+                                 f"field cancel. {reads} Profile azimuth {s.profile_azimuth:g}°; "
+                                 f"{_magnetisation_note(t)}.")
         res.x, res.anomaly, res.assessment = xs.round(4).tolist(), anomaly.tolist(), a
         results.append(res)
 

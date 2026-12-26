@@ -149,6 +149,19 @@ try:
     assert panel.out.toPlainText() == text
     log["remanence"] = "ok"
 
+    # the magnetic gradient: a fluxgate gradiometer reading the vertical component, and no setting the panel lacks
+    panel.methods["gradient"].setChecked(True)
+    panel.material.setCurrentIndex(panel.material.findText("basalt"))
+    panel.run()
+    gradient = panel.out.toPlainText()
+    assert "Magnetic gradient: " in gradient and "reads the vertical component of the field" in gradient, gradient[:1500]
+    assert "gradiometer_component" not in gradient
+    panel.methods["gradient"].setChecked(False)
+    panel.material.setCurrentIndex(panel.material.findText("air"))
+    panel.run()
+    assert panel.out.toPlainText() == text
+    log["gradient"] = "ok"
+
     # the map tools, driven the way a click drives them
     panel.clear_map()
     panel.start_line()
